@@ -37,21 +37,6 @@ Measured on **7,921 real names the models never saw** (the test split; nothing w
 *Bits per letter* is the model's average surprise at each next letter of a real name, including where the name
 ends. Lower is better.
 
-What the numbers say:
-- **At predicting letters, the LSTM and a well-tuned 6-gram are tied** (a 0.01-bit gap). Place names average
-  about ten letters, so a model that looks back five letters already sees most of the name. This was a real
-  finding, not the expected one. Before dropout and tuning, the networks were clearly behind.
-- **The LSTM is the better name generator.** The 6-gram copies an existing training name 2.3× as often when
-  sampling, and it needs 4× as many numbers. The LSTM's hidden state also gives the step-through view.
-- **The gates matter.** With a similar parameter budget, the plain RNN is 0.13 bits per letter worse. It also needed
-  a lower learning rate (1e-3 rather than 3e-3) to avoid saturating its tanh units.
-- **Regularisation mattered.** Without dropout, both networks started overfitting after about 12 epochs.
-- **The confusions make sense.** The hardest cases are Scotland, England, Wales and Ireland, which share many
-  English-language names (18% of Scottish test names sound English to the model). Japan (97%), Hungary (96%) and
-  Poland (95%) are almost never mistaken.
-- **Raw likelihoods are over-confident.** The fitted calibration temperature is 1.34, so the app softens them
-  before showing percentages.
-
 ## Screenshots
 
 | | |
@@ -60,45 +45,6 @@ What the numbers say:
 | ![Real or invented quiz](assets/quiz.png) | ![Names at different training epochs and learning curves](assets/learn.png) |
 
 ![Scorecard: models against the n-gram baseline, confusion matrix and per-region predictability](assets/scorecard.png)
-
-## How it works
-
-**Data.** Populated places (GeoNames feature class P) for 15 regions: England, Scotland and Wales (split out
-of the UK by GeoNames admin-1 code), Ireland, France, Germany, the Netherlands, Italy, Spain, Poland, Sweden,
-Finland, Hungary, Turkey and Japan (romanised). Names are kept if they are 3 to 24 characters and at most three
-words, use only letters, spaces, hyphens and apostrophes, and aren't farm or estate labels. Each region is capped
-at 12,000 names and split 90/5/5 into train, validation and test sets. The alphabet keeps the 69 characters
-that appear at least 50 times (ł, ő, å, ı, ō and so on), plus an end-of-name token.
-
-**Model.** At step *t* the input is the previous letter (one-hot, all zeros at the start) stacked on a one-hot
-region vector, so a single network learns all 15 regions and can share what they have in common:
-
-```
-a<t> = tanh(Waa a<t-1> + Wax x<t> + ba)          ŷ<t> = softmax(Wya a<t> + by)
-```
-
-The LSTM variant uses the forget, update and output gates from the same course lab. Both are implemented as plain
-NumPy functions (`townsmith/cells.py`), vectorised over a batch of names.
-
-**Training** (`townsmith/model.py`, `townsmith/training.py`): mini-batches of 64 names grouped by length, padding
-masked out of the loss, backpropagation through time by hand, element-wise gradient clipping at ±5, then Adam with
-a cosine-decaying learning rate (3e-3 for the LSTM; 1e-3 for the RNN, whose tanh units saturate at the higher rate).
-Without regularisation both networks overfit after about 12 epochs, so dropout (0.3 LSTM, 0.2 RNN) is applied
-to the hidden-to-output connection while the recurrent path stays intact. The epoch with the lowest validation loss
-is kept. Every backward pass, dropout included, is checked against numerical gradients in the tests.
-
-**Using one model for everything** (`townsmith/forge.py`):
-- *Inventing:* sample letter by letter at a temperature (the Style setting), with rejection sampling for the
-  starting letters, length and one-word constraints, and to drop names that already exist.
-- *Blending regions:* run the network once per region and sample from the product of experts
-  `p ∝ pA^(1-w) · pB^w`, so every letter has to be plausible in both places.
-- *Sound check:* the name's likelihood under each region, turned into p(region | name) with Bayes' rule and
-  equal priors. The scores are softened by a temperature fitted on validation names, so a stated 80% is right
-  about 80% of the time.
-- *Typicality:* a name's average surprise per letter, ranked against real held-out names of the same region.
-
-**Baseline.** A region-conditioned character n-gram model with add-k smoothing that backs off to shorter
-contexts. Its order and smoothing are tuned on the validation set, so the networks face its strongest version.
 
 ## Get it running
 
